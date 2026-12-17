@@ -8,6 +8,9 @@ packages:
   # the radio: ESP32 + SX127x pins and settings - customize as needed (see esp32-sx127x.yaml)
   esp32_sx127x: !include { file: esp32-sx127x.yaml }
 
+  # optional: show the most recently decoded sensors on an SSD1306 OLED (the LILYGO LoRa32 V2.1 has one on board)
+  #esp32_oled: !include { file: esp32-ssd1306-oled.yaml }
+
 substitutions:
   # Set these to zero if not available
   getfreq: "433.92"

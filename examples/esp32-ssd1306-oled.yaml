@@ -1,0 +1,124 @@
+# Optional add-on package: show the most recently decoded rtl_433 sensors on an SSD1306 OLED.
+#
+# Works with any example that has an `rtl_433:` component and Wi-Fi, e.g. esp32-sx127x-rtl_433-decoder.yaml.
+# Add it to the `packages:` section of your config:
+#
+#   packages:
+#     esp32_oled: !include { file: esp32-ssd1306-oled.yaml }
+#
+# The defaults match the on-board 128x64 SSD1306 of the LILYGO LoRa32 V2.1 (I2C SDA GPIO21, SCL GPIO22,
+# address 0x3C).  Change the substitutions below for other boards, or override them where you include it:
+#
+#   esp32_oled: !include { file: esp32-ssd1306-oled.yaml, vars: { display_fahrenheit: "true" } }
+#
+# What it shows (nothing here is specific to a particular sensor):
+#   - the device IP address and Wi-Fi signal strength
+#   - the 4 most recently seen sensors (rtl_433 model + id) with temperature (or humidity if there is no
+#     temperature) and how many minutes ago each was last heard
+#   - uptime
+# A sensor that has not been heard for more than `oled_stale_minutes` is shown as "--".
+substitutions:
+  rtl433id: "my_rtl433_id"   # id of your `rtl_433:` component
+  oled_sda: "GPIO21"
+  oled_scl: "GPIO22"
+  oled_address: "0x3C"
+  oled_rotation: "0"         # 0, 90, 180 or 270
+  display_fahrenheit: "false"
+  oled_stale_minutes: "10"
+
+i2c:
+  sda: ${oled_sda}
+  scl: ${oled_scl}
+  scan: false
+
+font:
+  - file: "gfonts://Roboto"
+    id: oled_font
+    size: 9
+
+sensor:
+  - platform: wifi_signal
+    id: oled_wifi_dbm
+    update_interval: 30s
+    internal: true
+
+text_sensor:
+  - platform: wifi_info
+    ip_address:
+      id: oled_ip_addr
+      internal: true
+
+# One slot per displayed sensor: its name, last value, unit flag, and when it was last heard (millis).
+globals:
+  - { id: oled_name, type: 'std::array<std::string, 4>', initial_value: '{"", "", "", ""}' }
+  - { id: oled_val,  type: 'std::array<float, 4>',       initial_value: '{0, 0, 0, 0}' }
+  - { id: oled_kind, type: 'std::array<uint8_t, 4>',     initial_value: '{0, 0, 0, 0}' }  # 0 none, 1 temperature, 2 humidity
+  - { id: oled_seen, type: 'std::array<uint32_t, 4>',    initial_value: '{0, 0, 0, 0}' }
+
+# This adds a second on_json_message handler; it does not replace the one in your own config.
+rtl_433:
+  id: ${rtl433id}
+  on_json_message:
+    then:
+      - lambda: |-
+          // Name this sensor "<model> <id>" (the channel, if any, is part of the identity too).
+          std::string model = x["model"] | "";
+          if (model.empty()) return;
+          std::string name = model;
+          if (!x["id"].isNull()) name += " " + std::to_string(x["id"].as<int>());
+          std::string key = name;
+          if (!x["channel"].isNull()) key += "/" + x["channel"].as<std::string>();
+          // Reuse this sensor's slot, else the slot that was heard longest ago (empty slots first).
+          int slot = -1;
+          for (int i = 0; i < 4; i++) {
+            if (id(oled_seen)[i] != 0 && id(oled_name)[i] == key) { slot = i; break; }
+          }
+          if (slot < 0) {
+            slot = 0;
+            for (int i = 0; i < 4; i++) {
+              if (id(oled_seen)[i] == 0) { slot = i; break; }
+              if ((uint32_t)(millis() - id(oled_seen)[i]) > (uint32_t)(millis() - id(oled_seen)[slot])) slot = i;
+            }
+          }
+          id(oled_name)[slot] = key;
+          id(oled_seen)[slot] = millis() ? millis() : 1;
+          if (!x["temperature_C"].isNull()) {
+            id(oled_kind)[slot] = 1;
+            id(oled_val)[slot] = x["temperature_C"].as<float>();
+          } else if (!x["humidity"].isNull()) {
+            id(oled_kind)[slot] = 2;
+            id(oled_val)[slot] = x["humidity"].as<float>();
+          } else {
+            id(oled_kind)[slot] = 0;
+          }
+
+display:
+  - platform: ssd1306_i2c
+    model: "SSD1306 128x64"
+    address: ${oled_address}
+    rotation: ${oled_rotation}
+    update_interval: 2s
+    lambda: |-
+      const bool fahrenheit = ${display_fahrenheit};
+      const uint32_t stale_ms = (uint32_t) ${oled_stale_minutes} * 60000UL;
+      it.printf(0, 0, id(oled_font), "%s", id(oled_ip_addr).state.c_str());
+      it.printf(127, 0, id(oled_font), TextAlign::TOP_RIGHT, "%.0f dBm", id(oled_wifi_dbm).state);
+      for (int i = 0; i < 4; i++) {
+        int y = 12 + i * 10;
+        uint32_t seen = id(oled_seen)[i];
+        if (seen == 0) continue;                       // unused slot
+        it.printf(0, y, id(oled_font), "%.14s", id(oled_name)[i].c_str());
+        uint32_t age = millis() - seen;
+        if (age > stale_ms) {
+          it.printf(127, y, id(oled_font), TextAlign::TOP_RIGHT, "--");
+        } else if (id(oled_kind)[i] == 1) {
+          float t = id(oled_val)[i];
+          if (fahrenheit) it.printf(127, y, id(oled_font), TextAlign::TOP_RIGHT, "%.1f F %um", t * 9.0 / 5.0 + 32.0, (unsigned) (age / 60000));
+          else            it.printf(127, y, id(oled_font), TextAlign::TOP_RIGHT, "%.1f C %um", t, (unsigned) (age / 60000));
+        } else if (id(oled_kind)[i] == 2) {
+          it.printf(127, y, id(oled_font), TextAlign::TOP_RIGHT, "%.0f %% %um", id(oled_val)[i], (unsigned) (age / 60000));
+        } else {
+          it.printf(127, y, id(oled_font), TextAlign::TOP_RIGHT, "%um", (unsigned) (age / 60000));
+        }
+      }
+      it.printf(0, 54, id(oled_font), "up %dh %dm", (int) (millis() / 3600000), (int) ((millis() / 60000) % 60));
