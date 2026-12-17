@@ -1,0 +1,38 @@
+# Optional add-on package: expose basic device diagnostics to Home Assistant (via the ESPHome API).
+#
+# Works with any example that has Wi-Fi and `api:`, e.g. esp32-sx127x-rtl_433-decoder.yaml.
+# Add it to the `packages:` section of your config:
+#
+#   packages:
+#     esp32_diagnostics: !include { file: esp32-diagnostics.yaml }
+#
+# Without something like this, adding the device to the ESPHome integration in Home Assistant gives you
+# a device with no entities.  This adds, all in the "diagnostic" category so they stay out of dashboards
+# by default:
+#   - Wi-Fi signal strength (dBm)
+#   - uptime
+#   - IP address and connected SSID
+#   - a restart button
+# It can be combined with esp32-ssd1306-oled.yaml; the two do not conflict.
+sensor:
+  - platform: wifi_signal
+    name: "WiFi signal"
+    update_interval: 30s
+    entity_category: diagnostic
+  - platform: uptime
+    name: "Uptime"
+    entity_category: diagnostic
+
+text_sensor:
+  - platform: wifi_info
+    ip_address:
+      name: "IP address"
+      entity_category: diagnostic
+    ssid:
+      name: "Connected SSID"
+      entity_category: diagnostic
+
+button:
+  - platform: restart
+    name: "Restart"
+    entity_category: config
