@@ -1,0 +1,46 @@
+# Hardware package: ESP32 + Semtech SX127x (SX1276/SX1278) receiving OOK on/off pulses for the rtl_433 decoder.
+#
+# The defaults below match the LILYGO LoRa32 V2.1 (ESP32 + SX1276, ESPHome board "ttgo-lora32-v21").
+# Use the 433 MHz version of the board for 433.92 MHz sensors (868/915 MHz boards need a different
+# frequency and antenna).  Change the pin substitutions for other boards/wiring.
+#
+# How it works: the SX127x is run in "continuous" mode (packet_mode: false) as a plain OOK
+# demodulator.  In that mode the demodulated bit stream comes out on the chip's DIO2 pin,
+# so DIO2 must be wired to an ESP32 GPIO (GPIO32 on the LILYGO board) and that GPIO is given
+# to the remote_receiver.  The rtl_433 component then decodes the pulses from the remote_receiver.
+substitutions:
+  cs:   "GPIO18"   # SX127x NSS / CS
+  clk:  { number: GPIO5, ignore_strapping_warning: true }   # SX127x SCK (GPIO5 is a strapping pin, but fine for SPI clock)
+  mosi: "GPIO27"   # SX127x MOSI
+  miso: "GPIO19"   # SX127x MISO
+  rst:  "GPIO23"   # SX127x RESET
+  dio0: "GPIO26"   # SX127x DIO0
+  data: "GPIO32"   # SX127x DIO2 = demodulated data in continuous mode (goes to remote_receiver)
+  sx127xid: "mysx127x"
+  init_frequency_hz: "433920000"
+  bw: "50_0kHz"    # receiver bandwidth: widen for sensors with a drifty/wide signal
+  rx_floor: "-90"  # OOK noise floor in dBm: raise it if you get lots of noise, lower it for sensitivity
+
+spi:
+  clk_pin: ${clk}
+  mosi_pin: ${mosi}
+  miso_pin: ${miso}
+
+sx127x:
+  id: ${sx127xid}
+  cs_pin: ${cs}
+  rst_pin: ${rst}
+  dio0_pin: ${dio0}
+  frequency: ${init_frequency_hz}
+  modulation: OOK
+  bandwidth: ${bw}
+  packet_mode: false   # continuous mode: raw demodulated bits on DIO2
+  bitsync: true
+  rx_start: true       # start receiving at boot
+  rx_floor: ${rx_floor}
+
+remote_receiver:
+  - id: ${sx127xid}_rf_receiver
+    pin: ${data}
+    buffer_size: 20kb  # adjust as needed
+    idle: 5ms          # gap that ends a pulse train - adjust as needed

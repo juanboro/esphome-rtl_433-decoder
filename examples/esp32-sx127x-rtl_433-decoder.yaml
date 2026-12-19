@@ -1,0 +1,109 @@
+# Example of rtl_433 based sensors in ESPHome using an ESP32 + SX127x radio
+# (defaults match the LILYGO LoRa32 V2.1 / SX1276, 433 MHz version).
+# This is the SX127x equivalent of esp32-rtl_433-decoder.yaml (which uses a CC1101).
+packages:
+  # this generally should be all what you need to add this rtl_433 component to esphome:
+  rtl_433: github://juanboro/esphome-rtl_433-decoder/rtl_433.yaml
+
+  # the radio: ESP32 + SX127x pins and settings - customize as needed (see esp32-sx127x.yaml)
+  esp32_sx127x: !include { file: esp32-sx127x.yaml }
+
+  # optional: show the most recently decoded sensors on an SSD1306 OLED (the LILYGO LoRa32 V2.1 has one on board)
+  #esp32_oled: !include { file: esp32-ssd1306-oled.yaml }
+
+substitutions:
+  # Set these to zero if not available
+  getfreq: "433.92"
+  getlastrxrssi: "0"
+
+###############################################
+## Site settings: Customize these as necessary
+###############################################
+esphome:
+  name: esp32-sx127x-rtl433
+  friendly_name: ESP32 SX127x RTL 433 Decoder
+
+  # Advanced usage - for rtl_433 compilation:
+  # You can reduce memory/cpu usage if desired by setting build_flags to limit devices compiled in...
+  #platformio_options: (see notes in rtl_433_protocols.yaml)
+  #  build_flags:
+  #    - '-DMY_RTL433_DEVICES="DECL(govee_h5054) DECL(lacrosse_tx141x) "'
+
+esp32:
+  board: ttgo-lora32-v21   # LILYGO LoRa32 V2.1 - use esp32dev (or your board) with other wiring
+  framework:
+    # change as necessary - I recommend esp-idf for this currently...
+    type: esp-idf
+
+wifi:
+  ssid: !secret wifi_name
+  password: !secret wifi_pass
+
+logger:
+  level: INFO
+
+# End of site settings
+###############################################
+
+web_server:
+  port: 80
+
+# enable the home assistant API (for events below)
+api:
+
+# Enable MQTT (for MQTT below)
+mqtt:
+  broker: !secret mqtt_host
+  id: mqtt_client
+  discover_ip: false
+  discovery: false
+
+###############################################
+## rtl_433 decoder example
+###############################################
+# How to use:
+# 1.  Configure the rtl_433 component to receive ESPhome remote data (receiver_id)
+# 2.  Use the on_json_message trigger from the rtl_433 component to receive the json messages and process
+
+# This example processes pulses from the remote receiver component and then sends decoded
+# data via MQTT similar to how rtl_433 would.  It also generates home-assistant event bus messages
+# via the API (if HA is connected and listening)
+#
+# Note: many 433 MHz sensors send each reading as a burst of identical packets, so the same
+# message can arrive several times in a row.  If that matters to you, drop repeats of the same
+# model/id seen within a few seconds in a lambda before publishing.
+rtl_433:
+  id: my_rtl433_id
+  receiver_id: ${sx127xid}_rf_receiver
+  on_json_message:
+    then:
+      # MQTT publish similar to how rtl_433 would...
+      - mqtt.publish_json:
+          topic: !lambda |-
+            std::string topic=str_sprintf("rtl_433/%s/events",App.get_name().c_str());
+            if (x["model"]) {
+              if (x["id"])
+                topic+=str_sprintf("/%s/%d",x["model"].as<const char*>(),x["id"].as<int>());
+              else
+                topic+=str_sprintf("/%s",x["model"].as<const char*>());
+            }
+            return(topic);
+          payload:
+            root.set(x);
+      # Also generate a home assistant event (you can then do all kinds of things with this data in home-assistant)
+      # Note that HA will also receive all the event data above - so really only one of these is necessary...
+      # HA event API is better, but MQTT is more universal.   The choice is yours.
+      - homeassistant.event:
+          event: esphome.rtl_433
+          data:
+            hostname: !lambda |-
+                return App.get_name();
+            message: !lambda |-
+              return json::build_json([x](JsonObject root) {
+                root.set(x);
+              }).c_str();
+            # You can also include other interesting information you may have from your RF receiver:
+            frequency: !lambda |-
+              return ${getfreq};
+            rssi: !lambda |-
+              return ${getlastrxrssi};
