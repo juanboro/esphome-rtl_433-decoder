@@ -61,10 +61,10 @@ sensor:
     name: "Govee Leak Detector battery level"
     id: govee_4759_bat
     unit_of_measurement: percent
-  # - platform: template
-  #   name: "Unparsed rtl_433 signals"
-  #   id: rtl_433_unparsed
-  #   lambda: return id(my_rtl433_id).rd.unparsedSignals;
+  - platform: template
+    name: "Unparsed rtl_433 signals"
+    id: rtl_433_unparsed
+    lambda: return id(my_rtl433_id).get_rtl_433_Decoder()->unparsedSignals;
 binary_sensor:
   - platform: template
     name: "Govee Leak Detector Button Press"
